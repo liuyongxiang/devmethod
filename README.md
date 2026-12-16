@@ -47,6 +47,9 @@ claude plugin install devmethod@devmethod
 
    `.agents/` 入库与否由项目自行决定：团队共享就提交跟踪，个人本地就加进忽略清单。
    不建也不阻塞流程——技能首次需要落档时可按 dev 阶段约定现建。
+   `/devmethod:init` 还会在根 `.gitattributes` 为自动生成的索引配置 `merge=union`（Git 内置的合并驱动），
+   多人 PR 各自新增索引行时不再冲突；已接入的项目补上这两行即可，见
+   [document-metadata.md](plugins/devmethod/skills/design/references/document-metadata.md) 的「多人合并」。
 2. **写 ROUTE.md**：`/devmethod:init` 会按 review 技能的唯一模板
    [route.md](plugins/devmethod/skills/review/assets/templates/route.md)
    生成 `.agents/agent-docs/ROUTE.md` 最小骨架，基于骨架补齐实际内容
@@ -74,13 +77,13 @@ claude plugin install devmethod@devmethod
 
 ```bash
 python "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/sync_documents.py"            # 全量同步元数据与索引
-python "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/sync_documents.py" --document <新建文档路径>   # 建档时署名
+python "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/sync_documents.py" --document <新建文档路径>   # 建档时署名，只刷新总索引和该类型的索引
 python "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/validate_frontmatter.py"      # 可选校验
 python "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/generate_index.py" --root .agents/agent-docs/designs
 ```
 
 `${CLAUDE_PLUGIN_ROOT}` 未设置时（非插件上下文），用 `claude plugin list` 定位插件安装目录替换。
-脚本自带 14 个单元测试（`plugins/devmethod/skills/design/tests/`）。
+脚本自带 19 个单元测试（`plugins/devmethod/skills/design/tests/`）。
 
 ## 仓库结构
 
@@ -93,7 +96,7 @@ plugins/devmethod/
 │   ├── hooks.json                     # SessionStart hook：每会话自动注入强制路由规则
 │   └── rules.md                       # 被注入的规则文本
 ├── commands/
-│   └── init.md                        # /devmethod:init：一键建 .agents/agent-docs 脚手架
+│   └── init.md                        # /devmethod:init：建 .agents/agent-docs 脚手架与索引合并配置
 └── skills/
     ├── coding-flow/SKILL.md           # 阶段路由
     ├── design/                        # 设计技能 + references + templates + scripts + tests

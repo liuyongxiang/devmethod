@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-import datetime as dt
 import os
 from pathlib import Path
 import re
@@ -164,7 +163,7 @@ def document_modules(doc: Document) -> list[str]:
             name = name.removeprefix(_MODULE_PREFIX)
         if name and name not in names:
             names.append(name)
-    return names or ["未分类"]
+    return names or [generate_index.UNCLASSIFIED]
 
 
 def index_row(doc: Document, parent: Path, designs: dict[str, Document]) -> str:
@@ -187,30 +186,29 @@ def index_row(doc: Document, parent: Path, designs: dict[str, Document]) -> str:
 
 def render_index(path: Path, title: str, docs: list[Document], identity: GitIdentity, designs: dict[str, Document]) -> str:
     """Generate module navigation and document listings without global totals."""
-    metadata = {"title": title, "author": identity.name, "author_email": identity.email, "generated": True}
-    header = yaml.safe_dump(metadata, allow_unicode=True, sort_keys=False).rstrip()
     unique_docs = list({doc.path: doc for doc in docs}.values())
     grouped: dict[str, list[Document]] = {}
     for doc in unique_docs:
         for name in document_modules(doc):
             grouped.setdefault(name, []).append(doc)
-    names = sorted(grouped, key=lambda name: (name == "未分类", name))
+    names = sorted(grouped, key=lambda name: (name == generate_index.UNCLASSIFIED, name))
+    anchors = generate_index.module_anchors(names)
     lines = [
-        f"---\n{header}\n---", "", f"# {title}", "",
+        generate_index.index_header(title, path, identity), "", f"# {title}", "",
         "由 sync_documents.py 从文档 frontmatter 自动生成；请修改源文档后重新生成，不手工维护。", "",
         "按模块分组；跨模块文档在各相关分组展示。", "",
         "## 模块导航", "", "| 模块 |", "|---|",
     ]
-    for number, name in enumerate(names, start=1):
-        lines.append(f"| [{cell(name)}](#module-{number}) |")
+    for name in names:
+        lines.append(f"| [{cell(name)}](#{anchors[name]}) |")
     if not names:
         lines.extend(["| — |", "", "暂无文档。"])
     else:
         lines.append("")
     type_order = {"D": 0, "F": 1, "B": 2, "S": 3}
-    for number, name in enumerate(names, start=1):
+    for name in names:
         lines.extend([
-            f'<a id="module-{number}"></a>', "", f"## {cell(name)}", "",
+            f'<a id="{anchors[name]}"></a>', "", f"## {cell(name)}", "",
             "| ID / 文档 | 类型 | 标题 | 作者 | 模块 | 代码文件 | 关联 D |",
             "|---|---|---|---|---|---|---|",
         ])
@@ -244,23 +242,29 @@ def synchronize(root: Path, identity: GitIdentity, current_document: Path | None
             if identifier in designs:
                 raise ValueError(f"Duplicate design id: {identifier}")
             designs[identifier] = doc
+    # A --document run refreshes only the indexes its document can change; a plain run refreshes all.
+    sections = None if current is None else {read_document(current, root).section}
+    if sections and "designs" in sections:  # a moved design changes the D links listed by both indexes
+        sections.update(("features", "bugfix"))
+
+    def wanted(section: str, path: Path) -> bool:
+        return sections is None or section in sections or not path.is_file()
+
     for section in ("features", "bugfix", "specs"):
         path = root / section / "INDEX.md"
-        writes[path] = render_index(path, _NAMES[section] + "索引", [doc for doc in docs if doc.section == section], identity, designs)
+        if wanted(section, path):
+            writes[path] = render_index(path, _NAMES[section] + "索引", [doc for doc in docs if doc.section == section], identity, designs)
     writes[root / "INDEX.md"] = render_index(root / "INDEX.md", "D/F/B/S 文档总索引", [doc for doc in docs if doc.section != "testing"], identity, designs)
     design_root = root / "designs"
-    if design_root.is_dir():
+    if design_root.is_dir() and wanted("designs", design_root / "INDEX.md"):
         records = lib_frontmatter.iter_docs(design_root)
         by_path = {doc.path: doc for doc in docs}
         for record in records:
             if record.path in by_path:
                 record.fm = by_path[record.path].metadata
                 record.parse_error = None
-        timestamp = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).isoformat(timespec="minutes")
-        index_body = generate_index.build_index(records, timestamp)
-        index_metadata = {"title": "设计文档索引", "author": identity.name, "author_email": identity.email, "generated": True}
-        header = yaml.safe_dump(index_metadata, allow_unicode=True, sort_keys=False).rstrip()
-        writes[design_root / "INDEX.md"] = f"---\n{header}\n---\n\n{index_body}"
+        header = generate_index.index_header("设计文档索引", design_root / "INDEX.md", identity)
+        writes[design_root / "INDEX.md"] = f"{header}\n\n{generate_index.build_index(records)}"
     for path, content in writes.items():
         if not path.exists() or path.read_text(encoding="utf-8") != content:
             path.parent.mkdir(parents=True, exist_ok=True)

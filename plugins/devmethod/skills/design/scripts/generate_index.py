@@ -15,16 +15,17 @@
 from __future__ import annotations
 
 import argparse
-import datetime as _dt
+import hashlib
 import re
 import sys
 from pathlib import Path
 
 import lib_frontmatter as lib
-from document_identity import git_identity
+from document_identity import GitIdentity, git_identity
 import yaml
 
-_GENERATED_AT_RE = re.compile(r"^<!-- generated-at:.*-->\s*$", re.MULTILINE)
+UNCLASSIFIED = "未分类"
+_ANCHOR_UNSAFE = re.compile(r"[^A-Za-z0-9_]+")
 
 # 索引内分组：标题 + 该组包含的 (stage, status) 过滤条件
 STAGE_GROUPS = (
@@ -79,10 +80,41 @@ def _module_names(rec: lib.DocRecord) -> list[str]:
         name = value.strip()
         if name and name not in names:
             names.append(name)
-    return names or ["未分类"]
+    return names or [UNCLASSIFIED]
 
 
-def build_index(records: list[lib.DocRecord], timestamp: str) -> str:
+def module_anchors(names: list[str]) -> dict[str, str]:
+    """Map module names to anchors that stay put when other modules are added.
+
+    Positional anchors (module-1, module-2, ...) renumber every later module, so
+    adding one module rewrote the navigation links of all the others.
+    """
+    anchors: dict[str, str] = {}
+    for name in names:
+        slug = _ANCHOR_UNSAFE.sub("-", name).strip("-")
+        anchor = "module-unclassified" if name == UNCLASSIFIED else f"module-{slug}"
+        if not slug or anchor in anchors.values():  # no ASCII letters left, or two names share a slug
+            digest = hashlib.sha1(name.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
+            anchor = f"module-{slug}-{digest}" if slug else f"module-{digest}"
+        anchors[name] = anchor
+    return anchors
+
+
+def index_header(title: str, path: Path, identity: GitIdentity) -> str:
+    """Sign an index when it is first generated and keep that signature afterwards.
+
+    Restamping every sync with the current Git user made each index differ per
+    person, so parallel branches conflicted even where no index row had changed.
+    """
+    metadata = {"title": title, "author": identity.name, "author_email": identity.email, "generated": True}
+    if path.is_file():
+        existing, _, _ = lib.parse_frontmatter(path.read_text(encoding="utf-8"))
+        if existing.get("author"):
+            metadata.update(author=existing["author"], author_email=existing.get("author_email"))
+    return "---\n" + yaml.safe_dump(metadata, allow_unicode=True, sort_keys=False).rstrip() + "\n---"
+
+
+def build_index(records: list[lib.DocRecord]) -> str:
     valid = [r for r in records if not r.parse_error]
     skipped = [r for r in records if r.parse_error]
 
@@ -99,7 +131,6 @@ def build_index(records: list[lib.DocRecord], timestamp: str) -> str:
 
     out: list[str] = []
     out.append("<!-- 本文件由 devmethod 插件 design 技能的 generate_index.py 自动生成，请勿手改。重新生成：python \"${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/generate_index.py\" -->")
-    out.append(f"<!-- generated-at: {timestamp} -->")
     out.append("")
     out.append("# 设计文档索引 (INDEX)")
     out.append("")
@@ -110,11 +141,12 @@ def build_index(records: list[lib.DocRecord], timestamp: str) -> str:
     for rec in valid:
         for name in _module_names(rec):
             modules.setdefault(name, []).append(rec)
-    names = sorted(modules, key=lambda name: (name == "未分类", name))
+    names = sorted(modules, key=lambda name: (name == UNCLASSIFIED, name))
+    anchors = module_anchors(names)
 
     out.extend(["## 模块目录", "", "| 模块 |", "|---|"])
-    for number, name in enumerate(names, start=1):
-        out.append(f"| [{_cell(name)}](#module-{number}) |")
+    for name in names:
+        out.append(f"| [{_cell(name)}](#{anchors[name]}) |")
     if not names:
         out.append("| — |")
     out.append("")
@@ -122,8 +154,8 @@ def build_index(records: list[lib.DocRecord], timestamp: str) -> str:
     header = "| " + " | ".join(_COLUMNS) + " |"
     sep = "|" + "|".join(["---"] * len(_COLUMNS)) + "|"
 
-    for number, name in enumerate(names, start=1):
-        out.extend([f'<a id="module-{number}"></a>', "", f"## {_cell(name)}", ""])
+    for name in names:
+        out.extend([f'<a id="{anchors[name]}"></a>', "", f"## {_cell(name)}", ""])
         module_paths = {rec.rel_path for rec in modules[name]}
         for title, _stage_dir, _statuses in STAGE_GROUPS:
             rows = [rec for rec in grouped[title] if rec.rel_path in module_paths]
@@ -146,11 +178,6 @@ def build_index(records: list[lib.DocRecord], timestamp: str) -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
-def _normalize(text: str) -> str:
-    """剔除易变的 generated-at 行，用于 --check 比对。"""
-    return _GENERATED_AT_RE.sub("", text)
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="由 frontmatter 生成 INDEX.md")
     parser.add_argument("--root", type=Path, default=None, help="设计资产根目录（默认 .agents/agent-docs/designs）")
@@ -160,20 +187,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         root = args.root or lib.repo_root()
         records = lib.iter_docs(root, None)
-        timestamp = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=8))).isoformat(timespec="minutes")
-        content = build_index(records, timestamp)
-        identity = git_identity(root.resolve())
-        metadata = {"title": "设计文档索引", "author": identity.name, "author_email": identity.email, "generated": True}
-        header = yaml.safe_dump(metadata, allow_unicode=True, sort_keys=False).rstrip()
-        content = f"---\n{header}\n---\n\n{content}"
         index_path = root / lib.INDEX_FILE
+        header = index_header("设计文档索引", index_path, git_identity(root.resolve()))
+        content = f"{header}\n\n{build_index(records)}"
 
         if args.check:
             if not index_path.is_file():
                 print("INDEX.md 不存在，需要生成。", file=sys.stderr)
                 return 1
             current = index_path.read_text(encoding="utf-8")
-            if _normalize(current) == _normalize(content):
+            if current == content:
                 print("✓ INDEX.md 已是最新。")
                 return 0
             print("✗ INDEX.md 已过期，请运行：python \"${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/generate_index.py\"", file=sys.stderr)

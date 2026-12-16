@@ -168,9 +168,9 @@ def test_module_groups_list_shared_documents_without_global_totals(sync_module: 
     text = (tmp_path / "features/INDEX.md").read_text(encoding="utf-8")
     assert "共 2 篇文档" not in text
     assert "总数" not in text
-    assert "| [gateway](#module-1) |" in text
+    assert "| [gateway](#module-gateway) |" in text
     assert "文档数" not in text
-    assert "| [runtime](#module-2) |" in text
+    assert "| [runtime](#module-runtime) |" in text
     assert text.count("[F_01_shared]") == 2
     assert text.count("[F_02_runtime]") == 1
     assert text.count("src/shared.py") == 2
@@ -200,5 +200,71 @@ def test_grouping_keeps_author_and_design_links(sync_module: ModuleType, tmp_pat
     assert "> 开发前" not in design_index
     assert "全局统计" not in design_index
     assert "设计数" not in design_index
-    assert "| [runtime](#module-1) |" in design_index
+    assert "| [runtime](#module-runtime) |" in design_index
     assert "[D-20261026-1200-topic]" in design_index
+
+
+def test_indexes_keep_their_first_signature_across_maintainers(sync_module: ModuleType, tmp_path: Path) -> None:
+    """A later maintainer's sync must not restamp the indexes, and no clock is embedded."""
+    write_doc(tmp_path, "designs/proposals/D-20261026-1200-topic/design.md", "---\nid: D-20261026-1200-topic\nstatus: draft\nstage: proposals\nmodules: [runtime]\n---\n\n# Topic\n")
+    write_doc(tmp_path, "features/F_01_change.md", "---\nmodules: [runtime]\ndesigns: []\ndesign_note: Existing contract\n---\n\n# Change\n")
+    sync_module.synchronize(tmp_path, sync_module.GitIdentity("first", "first@example.invalid"))
+    before = {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*.md")}
+    sync_module.synchronize(tmp_path, sync_module.GitIdentity("second", "second@example.invalid"))
+    after = {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*.md")}
+    assert before == after
+    assert "generated-at" not in (tmp_path / "designs/INDEX.md").read_text(encoding="utf-8")
+
+
+def test_document_sync_refreshes_only_the_indexes_its_document_can_change(sync_module: ModuleType, tmp_path: Path) -> None:
+    """Adding one feature must not rewrite the indexes of unrelated document types."""
+    identity = sync_module.GitIdentity("writer", "writer@example.invalid")
+    write_doc(tmp_path, "designs/proposals/D-20261026-1200-topic/design.md", "---\nid: D-20261026-1200-topic\nstatus: draft\nstage: proposals\nmodules: [runtime]\n---\n\n# Topic\n")
+    write_doc(tmp_path, "features/F_01_first.md", "---\nmodules: [runtime]\ndesigns: []\ndesign_note: Existing contract\n---\n\n# First\n")
+    sync_module.synchronize(tmp_path, identity)
+    unrelated = [tmp_path / name for name in ("bugfix/INDEX.md", "specs/INDEX.md", "designs/INDEX.md")]
+    for index in unrelated:  # stand in for drift that belongs to somebody else's change
+        index.write_text(index.read_text(encoding="utf-8") + "drift from another branch\n", encoding="utf-8")
+    second = write_doc(tmp_path, "features/F_02_second.md", "---\nmodules: [runtime]\ndesigns: []\ndesign_note: Existing contract\n---\n\n# Second\n")
+    sync_module.synchronize(tmp_path, identity, second)
+    assert "F_02_second" in (tmp_path / "features/INDEX.md").read_text(encoding="utf-8")
+    assert "F_02_second" in (tmp_path / "INDEX.md").read_text(encoding="utf-8")
+    assert all("drift from another branch" in index.read_text(encoding="utf-8") for index in unrelated)
+    sync_module.synchronize(tmp_path, identity)  # a plain run regenerates everything
+    assert all("drift from another branch" not in index.read_text(encoding="utf-8") for index in unrelated)
+
+
+def test_moving_a_design_refreshes_the_feature_links_to_it(sync_module: ModuleType, tmp_path: Path) -> None:
+    """A scoped sync must still repair the design links that the move invalidated."""
+    identity = sync_module.GitIdentity("writer", "writer@example.invalid")
+    design = write_doc(tmp_path, "designs/proposals/D-20261026-1200-topic/design.md", "---\nid: D-20261026-1200-topic\nstatus: draft\nstage: proposals\nmodules: [runtime]\n---\n\n# Topic\n")
+    write_doc(tmp_path, "features/F_01_change.md", "---\nmodules: [runtime]\ndesigns: [D-20261026-1200-topic]\n---\n\n# Change\n")
+    sync_module.synchronize(tmp_path, identity)
+    moved = write_doc(tmp_path, "designs/active/D-20261026-1200-topic/design.md", design.read_text(encoding="utf-8"))
+    design.unlink()
+    specs_index = tmp_path / "specs/INDEX.md"
+    specs_index.write_text("drift from another branch\n", encoding="utf-8")
+    sync_module.synchronize(tmp_path, identity, moved)
+    assert "../designs/active/D-20261026-1200-topic/design.md" in (tmp_path / "features/INDEX.md").read_text(encoding="utf-8")
+    assert specs_index.read_text(encoding="utf-8") == "drift from another branch\n"
+
+
+def test_module_anchors_stay_put_when_other_modules_appear(sync_module: ModuleType, tmp_path: Path) -> None:
+    """Navigation links must not be renumbered by a module added later."""
+    identity = sync_module.GitIdentity("writer", "writer@example.invalid")
+    write_doc(tmp_path, "features/F_01_runtime.md", "---\nmodules: [runtime]\ndesigns: []\ndesign_note: Existing contract\n---\n\n# Runtime\n")
+    sync_module.synchronize(tmp_path, identity)
+    navigation = "| [runtime](#module-runtime) |"
+    assert navigation in (tmp_path / "features/INDEX.md").read_text(encoding="utf-8")
+    write_doc(tmp_path, "features/F_02_alpha.md", "---\nmodules: [alpha]\ndesigns: []\ndesign_note: Existing contract\n---\n\n# Alpha\n")
+    sync_module.synchronize(tmp_path, identity)
+    text = (tmp_path / "features/INDEX.md").read_text(encoding="utf-8")
+    assert navigation in text and '<a id="module-runtime"></a>' in text
+    assert "| [alpha](#module-alpha) |" in text
+
+
+def test_module_names_without_ascii_letters_get_distinct_anchors(sync_module: ModuleType) -> None:
+    """Chinese names, or names that differ only in punctuation, must not share one anchor."""
+    anchors = sync_module.generate_index.module_anchors(["模块甲", "模块乙", "a/b", "a b"])
+    assert len(set(anchors.values())) == 4
+    assert all(anchor.startswith("module-") for anchor in anchors.values())

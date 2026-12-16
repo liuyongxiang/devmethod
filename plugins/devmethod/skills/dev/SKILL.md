@@ -28,6 +28,8 @@ description: 在项目中落实已确认方案，编写实现与测试，并维�
    `.agents/agent-docs/features/` 记录实际实现、实际决策及 why / why-not、设计偏差、验证和遗留；
    引用稳定设计标识与相关 spec，不复制整篇设计，不向设计回填实际结果。
    根因涉及契约或定位过程值得复用的修复，在 `.agents/agent-docs/bugfix/<module>/` 留存现象、根因和证据。
+   未命中 [建档触发条件](references/development-memory.md#建档触发条件) 的改动不新建文档：
+   符合已有契约的修复、不改变契约的局部调整和纯文字修改，把原因与验证结果写进提交说明。
    可复制 [feature.md](assets/templates/feature.md) / [bugfix.md](assets/templates/bugfix.md)；详细结构见 [development-memory.md](references/development-memory.md)。
 5. 读到文档与代码不一致时，核实后修订当前 spec / 记忆，明确设计意图、实际实现和验证结果。
    归档设计的方向不重写；偏差写在开发记录，方向变化交回设计阶段。
@@ -85,4 +87,4 @@ feature 的写法还可参考 [feature-design-template.md](../design/references/
 ## 文档元数据与索引
 
 遵循 [作者、设计关联与索引规则](../design/references/document-metadata.md)：受管文档以 frontmatter 标注 Git author，移除 owner；新 F 平铺在 features/，F/B 显式声明 designs。
-写作/修改后自动运行文档同步工具刷新索引；检视只报告缺口，不改写待审资料。
+新建或迁移文档、修改受管文档的元数据后，运行文档同步工具刷新索引与署名；只改正文或链接时不运行；检视只报告缺口，不改写待审资料。

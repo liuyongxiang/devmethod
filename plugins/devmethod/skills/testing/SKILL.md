@@ -57,4 +57,4 @@ description: 根据项目的设计、spec、实现和已有验证证据，撰写
 ## 文档元数据与索引
 
 遵循 [作者、设计关联与索引规则](../design/references/document-metadata.md)：受管文档以 frontmatter 标注 Git author，移除 owner；新 F 平铺在 features/，F/B 显式声明 designs。
-写作/修改后自动运行文档同步工具刷新索引；检视只报告缺口，不改写待审资料。
+新建或迁移文档、修改受管文档的元数据后，运行文档同步工具刷新索引与署名；只改正文或链接时不运行；检视只报告缺口，不改写待审资料。
