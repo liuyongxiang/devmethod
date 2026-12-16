@@ -222,8 +222,10 @@ def render_index(path: Path, title: str, docs: list[Document], identity: GitIden
     return "\n".join(lines).rstrip() + "\n"
 
 
-def synchronize(root: Path, identity: GitIdentity, current_document: Path | None = None, adopt_legacy_author: bool = False) -> int:
-    """Prepare all changes before writing metadata or replacing generated indexes."""
+def planned_writes(
+    root: Path, identity: GitIdentity, current_document: Path | None = None, adopt_legacy_author: bool = False,
+) -> tuple[list[Document], dict[Path, str]]:
+    """Prepare every metadata update and generated index before anything is written."""
     root = root.resolve()
     current = current_document.resolve() if current_document else None
     if current and (not current.is_relative_to(root) or not current.is_file()):
@@ -265,8 +267,24 @@ def synchronize(root: Path, identity: GitIdentity, current_document: Path | None
                 record.parse_error = None
         header = generate_index.index_header("设计文档索引", design_root / "INDEX.md", identity)
         writes[design_root / "INDEX.md"] = f"{header}\n\n{generate_index.build_index(records)}"
+    return docs, writes
+
+
+def is_stale(path: Path, content: str) -> bool:
+    """Tell whether a planned file is missing or differs from what is on disk."""
+    return not path.is_file() or path.read_text(encoding="utf-8") != content
+
+
+def pending_writes(root: Path, identity: GitIdentity) -> list[Path]:
+    """List the documents and indexes a sync would change, without writing anything."""
+    return [path for path, content in planned_writes(root, identity)[1].items() if is_stale(path, content)]
+
+
+def synchronize(root: Path, identity: GitIdentity, current_document: Path | None = None, adopt_legacy_author: bool = False) -> int:
+    """Write the planned metadata updates and generated indexes."""
+    docs, writes = planned_writes(root, identity, current_document, adopt_legacy_author)
     for path, content in writes.items():
-        if not path.exists() or path.read_text(encoding="utf-8") != content:
+        if is_stale(path, content):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
     return len(docs)
@@ -278,12 +296,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path.cwd() / ".agents/agent-docs")
     parser.add_argument("--document", type=Path, help="New document whose author is the current Git account")
     parser.add_argument("--adopt-legacy-author", action="store_true", help="Explicitly attribute existing unattributed documents to the current Git account")
+    parser.add_argument("--check", action="store_true", help="Read-only: list the documents and indexes a sync would change; exit 1 when any are pending")
     args = parser.parse_args(argv)
+    if args.check and (args.document or args.adopt_legacy_author):
+        parser.error("--check cannot be combined with --document or --adopt-legacy-author")
     try:
         identity_root = args.root.resolve()
         while not identity_root.is_dir() and identity_root.parent != identity_root:
             identity_root = identity_root.parent
         identity = git_identity(identity_root)
+        if args.check:
+            pending = pending_writes(args.root, identity)
+            for path in pending:
+                print(f"Pending sync: {path.relative_to(args.root.resolve())}")
+            print(f"✗ {len(pending)} files need synchronization." if pending else "✓ Document metadata and indexes are up to date.")
+            return 1 if pending else 0
         count = synchronize(args.root, identity, args.document, args.adopt_legacy_author)
         print(f"Updated document metadata and indexes: {count} source documents")
         return 0

@@ -216,6 +216,26 @@ def test_indexes_keep_their_first_signature_across_maintainers(sync_module: Modu
     assert "generated-at" not in (tmp_path / "designs/INDEX.md").read_text(encoding="utf-8")
 
 
+def test_check_reports_pending_sync_without_writing(sync_module: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A read-only check must leave the tree untouched and still say whether a sync is needed."""
+    identity = sync_module.GitIdentity("writer", "writer@example.invalid")
+    monkeypatch.setattr(sync_module, "git_identity", lambda path: identity)
+    doc = write_doc(tmp_path, "features/F_01_change.md", "---\nmodules: [runtime]\ndesigns: []\ndesign_note: Existing contract\n---\n\n# Change\n")
+    original = doc.read_bytes()
+    assert sync_module.main(["--root", str(tmp_path), "--check"]) == 1
+    assert doc.read_bytes() == original and not (tmp_path / "INDEX.md").exists()
+    assert sync_module.main(["--root", str(tmp_path)]) == 0
+    assert sync_module.main(["--root", str(tmp_path), "--check"]) == 0
+    write_doc(tmp_path, "features/F_02_more.md", "---\nmodules: [runtime]\ndesigns: []\ndesign_note: Existing contract\n---\n\n# More\n")
+    index = tmp_path / "features/INDEX.md"
+    synchronized = index.read_bytes()
+    assert sync_module.main(["--root", str(tmp_path), "--check"]) == 1
+    assert index.read_bytes() == synchronized
+    with pytest.raises(SystemExit) as exit_info:
+        sync_module.main(["--root", str(tmp_path), "--check", "--document", str(doc)])
+    assert exit_info.value.code == 2
+
+
 def test_document_sync_refreshes_only_the_indexes_its_document_can_change(sync_module: ModuleType, tmp_path: Path) -> None:
     """Adding one feature must not rewrite the indexes of unrelated document types."""
     identity = sync_module.GitIdentity("writer", "writer@example.invalid")

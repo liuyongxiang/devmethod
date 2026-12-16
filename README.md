@@ -78,12 +78,13 @@ claude plugin install devmethod@devmethod
 ```bash
 python "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/sync_documents.py"            # 全量同步元数据与索引
 python "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/sync_documents.py" --document <新建文档路径>   # 建档时署名，只刷新总索引和该类型的索引
+python "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/sync_documents.py" --check     # 只读检查：列出待同步的文档和索引，不写文件
 python "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/validate_frontmatter.py"      # 可选校验
 python "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/generate_index.py" --root .agents/agent-docs/designs
 ```
 
 `${CLAUDE_PLUGIN_ROOT}` 未设置时（非插件上下文），用 `claude plugin list` 定位插件安装目录替换。
-脚本自带 19 个单元测试（`plugins/devmethod/skills/design/tests/`）。
+脚本自带 20 个单元测试（`plugins/devmethod/skills/design/tests/`）。
 
 ## 仓库结构
 
