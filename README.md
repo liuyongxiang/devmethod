@@ -107,6 +107,7 @@ plugins/devmethod/
 
 ## 版本
 
+- 0.3.0（2026-12-16）：索引同步不再改写署名和生成时间，改为按需刷新并用模块名作锚点，配合 `/devmethod:init` 写入的索引合并配置，多人 PR 不再在索引上冲突；新增建档触发条件，符合已有契约的修复和纯文档修改默认不建 F/B 文档；工具链单测增至 19 项。
 - 0.2.0（2026-11-17）：新增 SessionStart hook 安装即自动注入强制路由规则；新增 `/devmethod:init` 脚手架命令；coding-flow / dev 技能触发描述增强；采用 Apache 2.0 协议（LICENSE + plugin.json SPDX 字段）。
 - 0.1.0（2026-11-05）：从 DataSwarm 本地方法论插件化，通用化项目适配层（ROUTE.md），14 项工具链单测通过。
 
